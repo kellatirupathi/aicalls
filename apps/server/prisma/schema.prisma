@@ -1,0 +1,762 @@
+// ===========================================
+// Prisma Schema for Voice Screening Platform
+// ===========================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================
+// Organization
+// ===========================================
+
+model Organization {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  ownerUserId   String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  users         User[]
+  telephonyConfigs TelephonyConfig[]
+  phoneNumbers  PhoneNumber[]
+  agents        Agent[]
+  campaigns     Campaign[]
+  batches       Batch[]
+  knowledgeBases KnowledgeBase[]
+  csvUploads    CSVUpload[]
+  exportRequests ExportRequest[]
+
+  @@index([slug])
+  @@index([ownerUserId])
+}
+
+// ===========================================
+// User
+// ===========================================
+
+model User {
+  id            String    @id @default(uuid())
+  organizationId String
+  name          String
+  email         String    @unique
+  passwordHash  String
+  role          UserRole  @default(admin)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agents        Agent[]    @relation("CreatedAgents")
+  campaigns     Campaign[] @relation("CreatedCampaigns")
+  batches       Batch[]    @relation("CreatedBatches")
+  calls         Call[]     @relation("CreatedCalls")
+  exportRequests ExportRequest[]
+
+  @@unique([organizationId, email])
+  @@index([organizationId])
+  @@index([email])
+}
+
+// ===========================================
+// Enums
+// ===========================================
+
+enum UserRole {
+  admin
+  recruiter
+  operator
+}
+
+enum TelephonyProvider {
+  plivo
+  exotel
+}
+
+enum TelephonyConfigStatus {
+  active
+  inactive
+  testing
+}
+
+enum PhoneNumberCapabilities {
+  voice
+  sms
+  both
+}
+
+enum AgentStatus {
+  draft
+  active
+  paused
+  archived
+}
+
+enum LLMProvider {
+  openai
+  anthropic
+  google
+}
+
+enum STTProvider {
+  deepgram
+  assemblyai
+  whisper
+}
+
+enum TTSProvider {
+  elevenlabs
+  amazon
+  google
+}
+
+enum CampaignStatus {
+  draft
+  scheduled
+  running
+  paused
+  completed
+  archived
+}
+
+enum StudentStatus {
+  pending
+  queued
+  calling
+  completed
+  failed
+  retrying
+}
+
+enum BatchStatus {
+  draft
+  queued
+  processing
+  paused
+  completed
+  failed
+  archived
+}
+
+enum BatchItemStatus {
+  pending
+  processing
+  completed
+  failed
+  skipped
+}
+
+enum CallDirection {
+  inbound
+  outbound
+}
+
+enum CallStatus {
+  initiated
+  ringing
+  answered
+  streaming
+  listening
+  thinking
+  speaking
+  completed
+  no_answer
+  busy
+  failed
+  timed_out
+}
+
+enum CallSubStatus {
+  voicemail
+  silence_timeout
+  hangup
+  error
+  provider_error
+}
+
+enum CallTurnSpeaker {
+  assistant
+  user
+  system
+}
+
+enum WebhookDeliveryStatus {
+  pending
+  sent
+  failed
+  delivered
+}
+
+enum JobType {
+  campaign_dispatch
+  call_attempt
+  post_call_processing
+  summary_generation
+  extraction
+  webhook_delivery
+  csv_processing
+}
+
+enum JobStatus {
+  pending
+  processing
+  completed
+  failed
+  delayed
+}
+
+enum ExportStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum ExportType {
+  calls
+  campaigns
+  batches
+  students
+}
+
+enum ToolType {
+  calendar_availability
+  book_appointment
+  transfer_call
+  custom_function
+}
+
+// ===========================================
+// Telephony Configuration
+// ===========================================
+
+model TelephonyConfig {
+  id                  String               @id @default(uuid())
+  organizationId      String
+  provider            TelephonyProvider
+  displayName        String
+  isDefault          Boolean              @default(false)
+  status              TelephonyConfigStatus @default(active)
+  credentialsEncrypted Json
+  defaultFromNumber   String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  // Relations
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneNumbers       PhoneNumber[]
+  agents             Agent[]
+  campaigns          Campaign[]
+  batches            Batch[]
+  calls              Call[]
+
+  @@unique([organizationId, provider])
+  @@index([organizationId])
+  @@index([provider])
+}
+
+// ===========================================
+// Phone Number
+// ===========================================
+
+model PhoneNumber {
+  id                String               @id @default(uuid())
+  organizationId    String
+  provider          TelephonyProvider
+  providerNumberId  String
+  phoneNumber       String
+  label             String
+  capabilities      PhoneNumberCapabilities[]
+  isActive          Boolean              @default(true)
+  isDefaultOutbound Boolean              @default(false)
+  assignedAgentId   String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  // Relations
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  telephonyConfig   TelephonyConfig?    @relation(fields: [telephonyConfigId], references: [id])
+  telephonyConfigId String?
+  assignedAgent     Agent?               @relation(fields: [assignedAgentId], references: [id])
+  campaigns         Campaign[]
+  batches           Batch[]
+  calls             Call[]
+  inboundAgent      Agent[]              @relation("InboundNumber")
+
+  @@unique([organizationId, phoneNumber])
+  @@index([organizationId])
+  @@index([provider])
+  @@index([phoneNumber])
+}
+
+// ===========================================
+// Agent
+// ===========================================
+
+model Agent {
+  id                          String          @id @default(uuid())
+  organizationId              String
+  name                        String
+  slug                        String
+  status                      AgentStatus    @default(draft)
+  welcomeMessage              String
+  systemPrompt                String
+  finalMessage                String
+  llmProvider                LLMProvider
+  llmModel                    String
+  llmTemperature              Float          @default(0.7)
+  llmMaxTokens                Int            @default(4096)
+  knowledgeBaseIds            String[]
+  sttProvider                 STTProvider
+  sttModel                    String
+  sttKeywords                 String[]
+  languageCodes               String[]
+  ttsProvider                 TTSProvider
+  ttsModel                    String
+  ttsVoiceId                  String
+  ttsVoiceName                String
+  ttsBufferSize               Int            @default(2048)
+  ttsSpeedRate                Float          @default(1.0)
+  ttsSimilarityBoost          Float          @default(0.75)
+  ttsStability                Float          @default(0.5)
+  ttsStyleExaggeration        Float          @default(0.1)
+  responseRate                String         @default("normal")
+  endpointingMs               Int            @default(1500)
+  linearDelayMs               Int            @default(500)
+  generatePreciseTranscript   Boolean        @default(true)
+  interruptAfterWordCount     Int            @default(5)
+  userOnlineDetectionEnabled  Boolean        @default(false)
+  userOnlineMessageDelaySeconds Int         @default(3)
+  userOnlinePrompt            String?
+  telephonyProvider           TelephonyProvider @default(plivo)
+  ambientNoise                String?
+  noiseCancellationEnabled   Boolean        @default(false)
+  voicemailDetectionEnabled  Boolean        @default(false)
+  dtmfEnabled                 Boolean        @default(false)
+  autoRescheduleEnabled       Boolean        @default(false)
+  callTimingRestrictionEnabled Boolean       @default(false)
+  hangupOnSilenceEnabled      Boolean        @default(false)
+  hangupOnSilenceSeconds      Int            @default(30)
+  callTimeoutSeconds          Int            @default(300)
+  hangupPromptEnabled         Boolean        @default(false)
+  hangupPromptText            String?
+  analyticsWebhookUrl         String?
+  summarizationEnabled        Boolean        @default(false)
+  extractionEnabled           Boolean        @default(false)
+  extractionPrompt            String?
+  inboundNumberId             String?
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
+
+  // Relations
+  organization                Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator                     User?          @relation("CreatedAgents", fields: [creatorId], references: [id])
+  creatorId                   String?
+  telephonyConfig             TelephonyConfig? @relation(fields: [telephonyConfigId], references: [id])
+  telephonyConfigId           String?
+  inboundNumber               PhoneNumber?   @relation("InboundNumber", fields: [inboundNumberId], references: [id])
+  campaigns                  Campaign[]
+  batches                     Batch[]
+  calls                       Call[]
+  toolDefinitions             ToolDefinition[]
+  knowledgeBases             KnowledgeBase[] @relation("AgentKnowledgeBases")
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@index([status])
+}
+
+// ===========================================
+// Tool Definition
+// ===========================================
+
+model ToolDefinition {
+  id          String   @id @default(uuid())
+  agentId     String
+  name        String
+  description String
+  type        ToolType
+  functionName String
+  parameters  Json
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([type])
+}
+
+// ===========================================
+// Campaign
+// ===========================================
+
+model Campaign {
+  id                String         @id @default(uuid())
+  organizationId    String
+  agentId           String
+  name              String
+  status            CampaignStatus @default(draft)
+  telephonyProvider TelephonyProvider
+  telephonyConfigId String
+  fromNumberId      String
+  maxRetries        Int            @default(3)
+  retryDelayMinutes Int            @default(5)
+  callWindowStart   String         @default("09:00")
+  callWindowEnd     String         @default("21:00")
+  timezone          String         @default("Asia/Kolkata")
+  concurrencyLimit  Int            @default(10)
+  summaryMode       String         @default("concise")
+  totalStudents     Int            @default(0)
+  queuedStudents    Int            @default(0)
+  calledStudents    Int            @default(0)
+  completedStudents Int            @default(0)
+  failedStudents    Int            @default(0)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  // Relations
+  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator           User?          @relation("CreatedCampaigns", fields: [creatorId], references: [id])
+  creatorId         String?
+  agent             Agent          @relation(fields: [agentId], references: [id])
+  telephonyConfig   TelephonyConfig @relation(fields: [telephonyConfigId], references: [id])
+  fromNumber        PhoneNumber    @relation(fields: [fromNumberId], references: [id])
+  students          Student[]
+  calls             Call[]
+
+  @@index([organizationId])
+  @@index([agentId])
+  @@index([status])
+}
+
+// ===========================================
+// Student
+// ===========================================
+
+model Student {
+  id            String       @id @default(uuid())
+  campaignId    String
+  externalRef   String?
+  name          String
+  phone         String
+  email         String?
+  metadataJson  Json
+  latestStatus  StudentStatus @default(pending)
+  retryCount    Int          @default(0)
+  lastQueuedAt  DateTime?
+  lastCalledAt  DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  // Relations
+  campaign      Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  calls         Call[]
+
+  @@unique([campaignId, phone])
+  @@index([campaignId])
+  @@index([phone])
+  @@index([latestStatus])
+}
+
+// ===========================================
+// Batch
+// ===========================================
+
+model Batch {
+  id                String        @id @default(uuid())
+  organizationId    String
+  agentId           String
+  name              String
+  status            BatchStatus   @default(draft)
+  telephonyProvider TelephonyProvider
+  telephonyConfigId String
+  fromNumberId      String
+  csvUploadId       String?
+  concurrencyLimit  Int           @default(10)
+  maxRetries        Int           @default(3)
+  retryDelayMinutes Int           @default(5)
+  totalItems        Int           @default(0)
+  processedItems    Int           @default(0)
+  successfulItems   Int           @default(0)
+  failedItems       Int           @default(0)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relations
+  organization      Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator           User?         @relation("CreatedBatches", fields: [creatorId], references: [id])
+  creatorId         String?
+  agent             Agent         @relation(fields: [agentId], references: [id])
+  telephonyConfig   TelephonyConfig @relation(fields: [telephonyConfigId], references: [id])
+  fromNumber        PhoneNumber   @relation(fields: [fromNumberId], references: [id])
+  csvUpload         CSVUpload?    @relation(fields: [csvUploadId], references: [id])
+  items             BatchItem[]
+  calls             Call[]
+
+  @@index([organizationId])
+  @@index([agentId])
+  @@index([status])
+}
+
+// ===========================================
+// Batch Item
+// ===========================================
+
+model BatchItem {
+  id          String        @id @default(uuid())
+  batchId     String
+  name        String
+  phone       String
+  email       String?
+  metadataJson Json
+  status      BatchItemStatus @default(pending)
+  retryCount  Int           @default(0)
+  lastCallId  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Relations
+  batch       Batch         @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  lastCall    Call?         @relation(fields: [lastCallId], references: [id])
+
+  @@unique([batchId, phone])
+  @@index([batchId])
+  @@index([phone])
+  @@index([status])
+}
+
+// ===========================================
+// Call
+// ===========================================
+
+model Call {
+  id                String        @id @default(uuid())
+  organizationId    String
+  campaignId       String?
+  batchId          String?
+  studentId        String?
+  agentId          String
+  telephonyProvider TelephonyProvider
+  telephonyConfigId String
+  providerCallId   String?
+  providerSessionId String?
+  direction        CallDirection @default(outbound)
+  status            CallStatus    @default(initiated)
+  subStatus        CallSubStatus?
+  startedAt        DateTime?
+  answeredAt       DateTime?
+  endedAt          DateTime?
+  durationSeconds  Int?
+  costEstimate     Float?
+  recordingStorageKey String?
+  recordingUrl     String?
+  transcriptText   String?
+  summaryText      String?
+  extractedDataJson Json?
+  errorCode        String?
+  errorMessage     String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  // Relations
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign        Campaign?       @relation(fields: [campaignId], references: [id])
+  batch           Batch?          @relation(fields: [batchId], references: [id])
+  student         Student?        @relation(fields: [studentId], references: [id])
+  agent           Agent           @relation(fields: [agentId], references: [id])
+  telephonyConfig TelephonyConfig @relation(fields: [telephonyConfigId], references: [id])
+  turns           CallTurn[]
+  recordingAssets RecordingAsset[]
+  webhookDeliveries WebhookDelivery[]
+  batchItem       BatchItem?      @relation(fields: [batchItemId], references: [id])
+  batchItemId     String?
+
+  @@index([organizationId])
+  @@index([agentId])
+  @@index([campaignId])
+  @@index([batchId])
+  @@index([studentId])
+  @@index([status])
+  @@index([startedAt])
+  @@index([createdAt])
+}
+
+// ===========================================
+// Call Turn
+// ===========================================
+
+model CallTurn {
+  id            String          @id @default(uuid())
+  callId        String
+  speaker       CallTurnSpeaker
+  sequence      Int
+  text          String
+  startOffsetMs Int
+  endOffsetMs   Int
+  createdAt     DateTime        @default(now())
+
+  // Relations
+  call          Call            @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@unique([callId, sequence])
+  @@index([callId])
+  @@index([speaker])
+}
+
+// ===========================================
+// Recording Asset
+// ===========================================
+
+model RecordingAsset {
+  id                String        @id @default(uuid())
+  callId            String
+  provider          TelephonyProvider
+  providerRecordingId String?
+  sourceUrl         String?
+  storageKey        String
+  mimeType          String
+  durationSeconds   Int?
+  createdAt         DateTime      @default(now())
+
+  // Relations
+  call              Call          @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@index([callId])
+  @@index([provider])
+}
+
+// ===========================================
+// Webhook Delivery
+// ===========================================
+
+model WebhookDelivery {
+  id            String              @id @default(uuid())
+  callId        String
+  targetUrl     String
+  eventType     String
+  payloadJson   Json
+  status        WebhookDeliveryStatus @default(pending)
+  attemptCount  Int                 @default(0)
+  lastAttemptAt DateTime?
+  createdAt     DateTime            @default(now())
+
+  // Relations
+  call          Call                @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@index([callId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ===========================================
+// CSV Upload
+// ===========================================
+
+model CSVUpload {
+  id              String   @id @default(uuid())
+  organizationId  String
+  filename        String
+  originalFilename String
+  storageKey      String
+  mimeType        String
+  size            Int
+  rowCount        Int      @default(0)
+  processedCount  Int      @default(0)
+  failedCount     Int      @default(0)
+  status          String   @default("uploaded")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  batches         Batch[]
+
+  @@index([organizationId])
+  @@index([status])
+}
+
+// ===========================================
+// Knowledge Base
+// ===========================================
+
+model KnowledgeBase {
+  id              String   @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  content         String
+  embeddingModel  String   @default("text-embedding-3-small")
+  vectorIndexName String   @default("knowledge_base_vectors")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agents         Agent[]         @relation("AgentKnowledgeBases")
+
+  @@index([organizationId])
+  @@index([isActive])
+}
+
+// ===========================================
+// Job Queue (for Bull)
+// ===========================================
+
+model Job {
+  id            String    @id @default(uuid())
+  type          JobType
+  payload       Json
+  metadata      Json
+  status        JobStatus @default(pending)
+  result        Json?
+  error         String?
+  attemptCount  Int       @default(0)
+  maxAttempts   Int       @default(3)
+  scheduledAt   DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([type])
+  @@index([status])
+  @@index([scheduledAt])
+  @@index([createdAt])
+}
+
+// ===========================================
+// Export Request
+// ===========================================
+
+model ExportRequest {
+  id          String       @id @default(uuid())
+  organizationId String
+  userId      String
+  type        ExportType
+  filters     Json
+  status      ExportStatus @default(pending)
+  downloadUrl String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id])
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+}
